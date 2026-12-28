@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AstraLaunch — Payload & Flight Simulator</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 960px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      color: #1e293b;
+      background: #ffffff;
+    }
+    .disclaimer {
+      background: #fef9c3;
+      border: 1px solid #facc15;
+      padding: 0.75rem 1rem;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      margin-bottom: 1.25rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 0.9rem;
+      margin-bottom: 1rem;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    input {
+      margin-top: 0.3rem;
+      padding: 0.5rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-size: 0.95rem;
+    }
+    button {
+      background: #1d4ed8;
+      color: #fff;
+      border: none;
+      padding: 0.7rem 1.3rem;
+      border-radius: 6px;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #1e40af;
+    }
+    .panel {
+      margin-top: 1.25rem;
+      padding: 1rem 1.2rem;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+    }
+    .error {
+      color: #b91c1c;
+      font-weight: 600;
+    }
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 1rem;
+      margin-top: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>AstraLaunch — Payload &amp; Flight Simulator</h1>
+  <div class="disclaimer">
+    <strong>Educational Model Only:</strong> Uses simplified 2D point-mass physics and illustrative parameters.
+    Not for launch planning or real engineering certification.
+  </div>
+
+  <form id="sim-form">
+    <div class="grid">
+      <label>Payload Name<input type="text" id="payloadName" value="CubeSat-XL Demo" required /></label>
+      <label>Payload Mass (kg)<input type="number" id="payloadMassKg" value="850" min="0.1" step="any" required /></label>
+      <label>Length (m)<input type="number" id="lengthM" value="2.4" min="0.01" step="any" required /></label>
+      <label>Width (m)<input type="number" id="widthM" value="1.6" min="0.01" step="any" required /></label>
+      <label>Height (m)<input type="number" id="heightM" value="1.8" min="0.01" step="any" required /></label>
+      <label>Target Altitude (km)<input type="number" id="targetAltKm" value="400" min="1" step="any" required /></label>
+      <label>Vehicle Dry Mass (kg)<input type="number" id="dryMassKg" value="18000" min="1" step="any" required /></label>
+      <label>Initial Propellant (kg)<input type="number" id="propMassKg" value="210000" min="1" step="any" required /></label>
+      <label>Engine Thrust (N)<input type="number" id="thrustN" value="3400000" min="1" step="any" required /></label>
+      <label>Specific Impulse Isp (s)<input type="number" id="ispS" value="310" min="1" step="any" required /></label>
+      <label>Sim Duration (s)<input type="number" id="simDurationS" value="320" min="1" max="1800" step="any" required /></label>
+      <label>Loss Margin (m/s)<input type="number" id="lossMarginMps" value="1500" min="0" step="any" required /></label>
+    </div>
+    <button type="submit" id="submit-btn">Run Python Simulation</button>
+  </form>
+
+  <div class="panel" id="summary-box">Ready.</div>
+
+  <div class="charts-grid">
+    <div class="panel"><canvas id="trajChart" height="170"></canvas></div>
+    <div class="panel"><canvas id="speedChart" height="170"></canvas></div>
+  </div>
+
+  <script>
+    let trajChart = null;
+    let speedChart = null;
+
+    async function runSimulation(event) {
+      event.preventDefault();
+      const btn = document.getElementById("submit-btn");
+      const summaryBox = document.getElementById("summary-box");
+      btn.disabled = true;
+      summaryBox.innerHTML = "Running Python simulation...";
+
+      const body = {
+        payloadName: document.getElementById("payloadName").value,
+        payloadMassKg: document.getElementById("payloadMassKg").value,
+        lengthM: document.getElementById("lengthM").value,
+        widthM: document.getElementById("widthM").value,
+        heightM: document.getElementById("heightM").value,
+        targetAltKm: document.getElementById("targetAltKm").value,
+        dryMassKg: document.getElementById("dryMassKg").value,
+        propMassKg: document.getElementById("propMassKg").value,
+        thrustN: document.getElementById("thrustN").value,
+        ispS: document.getElementById("ispS").value,
+        simDurationS: document.getElementById("simDurationS").value,
+        lossMarginMps: document.getElementById("lossMarginMps").value,
+      };
+
+      try {
+        const res = await fetch("/api/simulate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          summaryBox.innerHTML = `<span class="error">${data.error || "Request failed."}</span>`;
+          return;
+        }
+
+        const s = data.summary;
+        summaryBox.innerHTML = `
+          <h3>Results — ${s.payloadName}</h3>
+          <ul>
+            <li><strong>Payload Volume:</strong> ${s.payloadVolumeM3} m³ (Fairing: ${s.fairingVolumeM3} m³ | Upright check: ${s.fitsUpright})</li>
+            <li><strong>Target Orbit Metrics:</strong> Gravity = ${s.gravityAtTargetMps2} m/s² | Circular speed = ${s.orbitalSpeedMps} m/s | Illustrative Δv = ${s.missionDeltaVMps} m/s</li>
+            <li><strong>Rocket Equation:</strong> Max ideal Δv = ${s.maxVehicleDeltaVMps} m/s | Est. ideal propellant = ${s.estPropellantKg.toLocaleString()} kg (Available: ${s.availablePropellantKg.toLocaleString()} kg)</li>
+            <li><strong>2D Ascent End (${s.simDurationS} s):</strong> Altitude = ${s.finalAltitudeKm} km | Downrange = ${s.finalDownrangeKm} km | Speed = ${s.finalSpeedMps} m/s | Remaining propellant = ${s.remainingPropKg.toLocaleString()} kg | Peak q = ${s.maxDynamicPressureKpa} kPa</li>
+          </ul>
+        `;
+
+        const trajPoints = data.trajectory.downrange_km.map((x, idx) => ({
+          x: x,
+          y: data.trajectory.altitude_km[idx],
+        }));
+
+        if (trajChart) trajChart.destroy();
+        trajChart = new Chart(document.getElementById("trajChart"), {
+          type: "scatter",
+          data: {
+            datasets: [{
+              label: "2D Trajectory (km)",
+              data: trajPoints,
+              showLine: true,
+              borderColor: "#1d4ed8",
+              pointRadius: 1.5,
+            }],
+          },
+          options: {
+            plugins: { title: { display: true, text: "Altitude vs. Downrange Distance" } },
+            scales: {
+              x: { title: { display: true, text: "Downrange Distance (km)" } },
+              y: { title: { display: true, text: "Altitude (km)" } },
+            },
+          },
+        });
+
+        if (speedChart) speedChart.destroy();
+        speedChart = new Chart(document.getElementById("speedChart"), {
+          type: "line",
+          data: {
+            labels: data.trajectory.t_s,
+            datasets: [{
+              label: "Total Speed (m/s)",
+              data: data.trajectory.speed_mps,
+              borderColor: "#0f766e",
+              pointRadius: 0,
+            }],
+          },
+          options: {
+            plugins: { title: { display: true, text: "Speed vs. Time" } },
+            scales: {
+              x: { title: { display: true, text: "Time (s)" } },
+              y: { title: { display: true, text: "Speed (m/s)" } },
+            },
+          },
+        });
+      } catch (err) {
+        summaryBox.innerHTML = `<span class="error">Network or parsing error: ${err}</span>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.getElementById("sim-form").addEventListener("submit", runSimulation);
+    document.getElementById("sim-form").dispatchEvent(new Event("submit"));
+  </script>
+</body>
+</html>
